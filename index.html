@@ -254,7 +254,8 @@
     </form>
 
     <form id="f-primeiro" novalidate hidden>
-      <p class="ajuda">Digite o código do convite que você recebeu e escolha uma senha (mínimo de 8 caracteres). O código vale uma vez só.</p>
+      <p class="ajuda">Digite o seu usuário, o código do convite que você recebeu e escolha uma senha (mínimo de 8 caracteres). O código vale uma vez só.</p>
+      <label>Usuário<input name="usuario" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
       <label>Código do convite<input name="codigo" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false" required></label>
       <label>Nova senha<input name="senha" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
       <label>Repita a senha<input name="senha2" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
@@ -626,9 +627,32 @@
 <div class="carregando" id="carregando" hidden>Carregando...</div>
 
 <script>
-(function () {
+
+/* servidor do PC (06/12/2026): o Supabase ficou sem cota. O endereço do túnel do PC fica em servidor-pc.json
+   (ramo servidor-pc do repositório do site); se o PC não responder em 4 s, segue no Supabase como antes.
+   ?servidor=URL (só túnel trycloudflare ou 127.0.0.1) força um servidor, para teste. */
+function casPrazo(url, ms) {
+  var c = window.AbortController ? new AbortController() : null;
+  var t = setTimeout(function () { if (c) c.abort(); }, ms);
+  return fetch(url, c ? { signal: c.signal, cache: "no-store" } : { cache: "no-store" }).then(function (r) {
+    clearTimeout(t); if (!r.ok) throw new Error("http " + r.status); return r.json();
+  }, function (e) { clearTimeout(t); throw e; });
+}
+function casUrlOk(u) { return typeof u === "string" && /^(https:\/\/[a-z0-9-]+\.trycloudflare\.com|http:\/\/(127\.0\.0\.1|localhost):\d{2,5})$/.test(u); }
+function casDescobrir(padrao) {
+  var forcado = null; try { forcado = new URLSearchParams(location.search).get("servidor"); } catch (e) {}
+  var achar = casUrlOk(forcado) ? Promise.resolve(forcado)
+    : casPrazo("https://raw.githubusercontent.com/LGRSV/ana-e-matheus-2027/servidor-pc/servidor-pc.json?t=" + Math.floor(Date.now() / 60000), 4000).then(function (j) {
+        if (!casUrlOk(j && j.url)) throw new Error("sem url"); return j.url; });
+  return achar.then(function (u) {
+    return casPrazo(u + "/api/saude", 4000).then(function (s) {
+      if (!s || s.ok !== true || s.servico !== "casamento-servidor-pc") throw new Error("fora"); return u; });
+  }).catch(function () { return padrao; });
+}
+casDescobrir("https://gypllpiiggmklpkqapyz.supabase.co").then(function (SB_BASE) {
   "use strict";
-  var SB_URL = "https://gypllpiiggmklpkqapyz.supabase.co";
+  var SB_URL = SB_BASE;
+  var NO_PC = SB_BASE.indexOf("supabase.co") < 0;
   var SB_KEY = "sb_publishable_MMlGHXZ72ginONns81RTTA_hjozOzti";
   var DOMINIO = "painel.ana-e-matheus.app";
   var SITE = "https://lgrsv.github.io/ana-e-matheus-2027/";
@@ -712,7 +736,7 @@
     document.body.innerHTML = '<p style="padding:24px;font-family:sans-serif">Não foi possível carregar o painel. Verifique a internet e recarregue a página.</p>';
     return;
   }
-  var sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "am2027-painel" } });
+  var sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, storageKey: NO_PC ? "am2027-painel-pc" : "am2027-painel" } });
 
   var estado = { presencas: [], recados: [], fotos: { capa: null, local: null }, filtro: "todos", busca: "", ordem: "recentes", logado: false };
 
@@ -780,7 +804,7 @@
   function mostrarEntrada(qual) {
     $("#tela-app").hidden = true; $("#tela-entrada").hidden = false;
     $("#f-login").hidden = qual === "primeiro"; $("#f-primeiro").hidden = qual !== "primeiro";
-    var alvo = qual === "primeiro" ? $("#f-primeiro").elements.codigo : $("#f-login").elements.usuario;
+    var alvo = qual === "primeiro" ? $("#f-primeiro").elements.usuario : $("#f-login").elements.usuario;
     setTimeout(function () { try { alvo.focus(); } catch (e) {} }, 50);
   }
   function mostrarApp() { $("#tela-entrada").hidden = true; $("#tela-app").hidden = false; }
@@ -834,7 +858,9 @@
     e.preventDefault();
     var form = this, f = form.elements, btn = $("button[type=submit]", form);
     var codigo = f.codigo.value.trim().toUpperCase().replace(/\s+/g, "");
+    var usuarioPa = f.usuario ? f.usuario.value.trim().toLowerCase() : "";
     var senha = f.senha.value, senha2 = f.senha2.value;
+    if (f.usuario && !usuarioPa) { aviso(form, "erro", "Digite o seu usuário."); f.usuario.focus(); return; }
     if (!codigo) { aviso(form, "erro", "Digite o código do convite."); f.codigo.focus(); return; }
     if (senha.length < 8 || senha.length > 72) { aviso(form, "erro", "A senha precisa ter de 8 a 72 caracteres."); f.senha.focus(); return; }
     if (senha !== senha2) { aviso(form, "erro", "As duas senhas não são iguais."); f.senha2.focus(); return; }
@@ -843,7 +869,7 @@
       var resp = await fetch(SB_URL + "/functions/v1/primeiro-acesso", {
         method: "POST",
         headers: { "Content-Type": "application/json", apikey: SB_KEY, Authorization: "Bearer " + SB_KEY },
-        body: JSON.stringify({ codigo: codigo, senha: senha })
+        body: JSON.stringify(usuarioPa ? { usuario: usuarioPa, codigo: codigo, senha: senha } : { codigo: codigo, senha: senha })
       });
       var dados = {};
       try { dados = await resp.json(); } catch (x) {}
@@ -2279,7 +2305,7 @@
       try { await abrirSessao(s); } catch (e) { mostrarEntrada("login"); }
     } else mostrarEntrada("login");
   })();
-})();
+});
 </script>
 </body>
 </html>
